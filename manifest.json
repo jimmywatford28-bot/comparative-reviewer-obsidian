@@ -1,0 +1,9 @@
+{
+  "id": "lex-review-audio",
+  "name": "Comparative Editor",
+  "version": "1.6.0",
+  "minAppVersion": "1.4.0",
+  "description": "Comparative review workspace: open a chapter folder, compare any number of translation variants against base.md, edit and confirm unit by unit, and listen to the source audio (waveform, transport, per-unit timestamps) while you revise.",
+  "author": "LexReview",
+  "isDesktopOnly": false
+}
