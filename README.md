@@ -4,7 +4,7 @@
 
 Everything you had in Comparative Editor is untouched: the same folder convention, the same
 `.lexreview` project file, the same green-diff **Replace**, the same
-`<chapter>_FINAL.md` live sync, the same Confirm / Pending workflow, the same
+`<chapter>_FINAL.md` live sync (seeded from BASE once, then yours), the same Confirm / Pending workflow, the same
 shortcuts. On top of it there is now a waveform + transport panel so you can
 **listen to the source audio while you revise** — the whole point of this build.
 
@@ -109,6 +109,31 @@ What still works in Text only:
 
 Settings → Comparative Editor → **Start in Text + audio mode** sets what a fresh install
 opens with.
+
+---
+
+## 2¾. Two edit layouts — **Unit editor** ⇄ **Document**
+
+Independent of audio. Works in **Text only** and in **Text + audio**.
+
+| Button | Layout | What you get |
+| --- | --- | --- |
+| ✎ **Unit editor** | classic | unit textarea on top, Final preview below, cards on the other side |
+| 📝 **Document** | document | the Final pane *is* the editor — type in the document itself. Cards stay on the other side and stay interactive |
+
+Click it (or press **`D`**) to switch. Your choice is a **preference**: it is saved in
+plugin settings and applies to every chapter afterwards.
+
+What stays the same in Document layout:
+
+* Click a sentence in the Final pane → that unit’s cards come up, same as before.
+* The current unit is still highlighted; confirmed / pending / edited marks still show.
+* Load a variant (`1`–`9` / `0`), **Confirm & Next**, **Not sure**, undo, and live-sync
+  all still work. A slim toolbar above the document keeps those actions.
+* Units stay separate: Enter does not split a sentence into a new paragraph. Type inside
+  a unit; click (or ←/→ at the edge) to move to the next one.
+
+Settings → Comparative Editor → **Start in Document layout** sets the default.
 
 ---
 
@@ -220,6 +245,7 @@ your original plugin, and it is what keeps `Space` a space while you write.
 | `L` | **audio pane**, focus outside the text box | loop |
 | `−` / `=` | **audio pane**, focus outside the text box | zoom the waveform out / in |
 | `A` | anywhere | switch **Text only** ⇄ **Text + audio** |
+| `D` | anywhere | switch **Unit editor** ⇄ **Document** layout |
 | `M` | anywhere | timestamp the current unit at the playhead |
 
 With the **editor** pane active, `Space`, the arrows, `Home`/`End`, `L` and the zoom keys
@@ -248,6 +274,7 @@ box does the same. Nothing to toggle back manually.
 | Skip step (seconds) | `5` | for « » and ← → |
 | Default playback speed | `1×` | applied each time a chapter opens |
 | Audio dock open by default | on | show the waveform on open |
+| Start in Document layout | off | edit in the Final pane (cards stay interactive); switch anytime with **D** |
 | Play/pause on switch (audio ⇄ editor) | **on** | `Tab` to the audio = play, `Tab` back to the text = pause |
 | Per-unit timestamps (⏱ chips) | on | turn the chips off if you don’t want them |
 
@@ -259,13 +286,38 @@ existing file with the same name is never replaced.
 
 ---
 
-## 8. What changed in the code
+## 8. `_FINAL.md` is seeded once, then it is yours
+
+The first time you open a chapter, Comparative Editor writes `<chapter>_FINAL.md`
+from `base.md` (plus any choices already stored in the `.lexreview`).
+
+After that file exists:
+
+* You can close the comparative view, open `_FINAL.md` as a normal note, read it,
+  and edit it.
+* Reopening Comparative Editor **loads those edits back into the unit editor**.
+  It does **not** replace the note with BASE.
+* Live-sync still updates `_FINAL.md` when you edit *inside* Comparative Editor
+  (confirm, type, adopt a variant, …).
+
+So BASE is only the starting point. Once `_FINAL.md` is on disk, it is the
+working copy.
+
+---
+
+## 9. What changed in the code
 
 * `main.js` is the v1.3.10 LexReview bundle **plus** the audio engine ported from
   *Audio Transcript Review* (waveform decode, transport, zoom/scrub, speed/loop/step),
   re-scoped to the LexReview view and its EN/AR strings.
-* The comparison engine, alignment, diff/Replace, final-document sync and the
-  `.lexreview` format are untouched. The project JSON gains optional
+* Document layout (`D`, or the 📝 header button): the Final pane becomes the
+  editor. Each unit is contenteditable; cards stay interactive. Independent of
+  Text only / Text + audio.
+* Reopening a chapter no longer overwrites an existing `_FINAL.md` with BASE.
+  The note is seeded from BASE only when it does not exist yet; later opens
+  map `_FINAL.md` back onto units and keep your manual edits.
+* The comparison engine, alignment, diff/Replace, and the
+  `.lexreview` format are otherwise untouched. The project JSON gains optional
   `audioPath`, `audioMarks`, `audioTime`, `audioOpen`, `audioBig` keys — older
   projects load fine, and older builds of LexReview ignore the extra keys.
 * `styles.css` gains a scoped `lr-audio*` section (light + dark).

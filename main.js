@@ -9,6 +9,8 @@
        • *.md / *.txt → all other files are aggregated automatically as variants
    - Automatically creates & live-saves <chapter>.lexreview in that folder
    - Automatically creates & live-syncs <chapter>_FINAL.md in that folder
+   - First open seeds _FINAL.md from BASE; later opens load existing _FINAL.md
+     instead of overwriting it with BASE (so manual edits to the note survive)
    ═══════════════════════════════════════════════════════════════════════════ */
 
 const obsidian = require("obsidian");
@@ -102,11 +104,45 @@ const DEFAULT_SETTINGS = {
   audioBigWave: false,      // taller waveform
   audioLoop: false,
   audioPaneSync: true,      // play when switching to audio, pause when switching to the editor
-  audioMarks: true          // allow per-unit timestamp bookmarks
+  audioMarks: true,         // allow per-unit timestamp bookmarks
+  docEditLayout: false      // false = unit editor + Final preview; true = edit in the Final pane
 };
 
 /* ───────── Audio helpers (waveform dock) ───────── */
 const AUDIO_EXT = ["mp3", "wav", "m4a", "m4b", "ogg", "oga", "flac", "aac", "opus", "webm", "mp4", "aiff", "aif", "wma", "m4v"];
+function fuEditableValue() {
+  try {
+    const probe = document.createElement("div");
+    probe.contentEditable = "plaintext-only";
+    return probe.contentEditable === "plaintext-only" ? "plaintext-only" : "true";
+  } catch (e) { return "true"; }
+}
+function isTypingTarget(t) {
+  if (!t) return false;
+  const tag = (t.tagName || "").toUpperCase();
+  if (tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT") return true;
+  if (t.isContentEditable) return true;
+  if (t.closest) {
+    const sp = t.closest(".lr-fu");
+    if (sp && sp.isContentEditable) return true;
+  }
+  return false;
+}
+function caretAtEdges(sp) {
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount || !sp) return { start: false, end: false };
+  const r = sel.getRangeAt(0);
+  try {
+    const pre = document.createRange();
+    pre.selectNodeContents(sp);
+    pre.setEnd(r.startContainer, r.startOffset);
+    const post = document.createRange();
+    post.selectNodeContents(sp);
+    post.setStart(r.endContainer, r.endOffset);
+    const collapsed = !!r.collapsed;
+    return { start: collapsed && pre.toString().length === 0, end: collapsed && post.toString().length === 0 };
+  } catch (e) { return { start: false, end: false }; }
+}
 const lrClamp = (v, a, b) => Math.max(a, Math.min(b, v));
 function lrFmtTime(sec) {
   if (!isFinite(sec) || sec < 0) sec = 0;
@@ -245,6 +281,7 @@ const I18N = {
     syncSaving: f => "يحفظ " + f + "…",
     syncManual: "مشروع محفوظ ✓ (اضغط لكتابة _FINAL.md)",
     syncErr: "تعذّر حفظ _FINAL.md",
+    importedFinal: "تم تحميل أحدث تعديلاتك من _FINAL.md",
     syncTip: p => "يكتب تلقائيًا في: " + p + " (اضغط لفتح الملاحظة في تبويب جانبي)",
     resyncedToast: "أُعيدت قراءة ملفات المجلد مع الحفاظ على قراراتك وتعديلاتك",
     auShow: "🎧 الصوت",
@@ -255,6 +292,12 @@ const I18N = {
     auModeHide: "نص فقط — إخفاء منطقة الصوت بالكامل وإرجاع المساحة للمحرر (A)",
     auModeToastOn: "المحرر + الصوت",
     auModeToastOff: "نص فقط — المساحة كلها للمحرر",
+    docModeLblOn: "المستند",
+    docModeLblOff: "المحرر",
+    docModeShow: "تخطيط المستند — حرّر النص النهائي مباشرة والبطاقات في الجانب الآخر (D)",
+    docModeHide: "تخطيط الوحدة — محرر الوحدة فوق معاينة النص النهائي (D)",
+    docModeToastOn: "تخطيط المستند — التحرير في لوحة النص النهائي",
+    docModeToastOff: "تخطيط الوحدة — المحرر + معاينة النص النهائي",
     auPlay: "تشغيل / إيقاف",
     auPlayTip: "تشغيل أو إيقاف الصوت (Space)",
     auBack: "للخلف",
@@ -308,8 +351,10 @@ const I18N = {
       "٢) انقر بزر الفأرة الأيمن على مجلد الفصل ← «Open Chapter in Comparative Editor»:\n" +
       "   • يُنشئ <chapter>.lexreview ويحفظ كل تعديل تلقائيًا.\n" +
       "   • يُحدّث <chapter>_FINAL.md حيًّا داخل نفس المجلد.\n" +
+      "   • أول فتح يكتب _FINAL.md من الأساس. إذا عدّلت _FINAL.md بنفسك لاحقًا، إعادة فتح المحرر تُحمّل تلك التعديلات بدلًا من الكتابة فوقها بالأساس.\n" +
+      "   • تخطيطان للتحرير (زر الرأس أو D): محرر الوحدة فوق المعاينة، أو تحرير النص النهائي مباشرة مع بقاء البطاقات تفاعلية.\n" +
       "٣) يعمل مع أي زوج لغوي (لاتيني مثل الإنجليزية↔الفرنسية أو غير لاتيني مثل الإنجليزية↔العربية) مع ضبط اتجاه كل فقرة تلقائيًا.\n" +
-      "٤) الاختصارات: j / k للتنقل · 1..9 لتحميل بديل · 0 للعودة إلى الأساس · Ctrl+Z رجوع · Ctrl+Enter تأكيد والتالي · Ctrl+Shift+Enter غير مؤكد والتالي.\n" +
+      "٤) الاختصارات: j / k للتنقل · 1..9 لتحميل بديل · 0 للعودة إلى الأساس · Ctrl+Z رجوع · Ctrl+Enter تأكيد والتالي · Ctrl+Shift+Enter غير مؤكد والتالي · D تخطيط المستند/الوحدة.\n" +
       "٥) الصوت (استمع أثناء المراجعة):\n" +
       "   • ضع ملف الصوت (mp3 / wav / m4a / ogg / flac…) في المجلد نفسه الذي يحتوي base.md — بجانبه تمامًا. يُكتشف تلقائيًا.\n" +
       "   • لا يوجد صوت؟ اضغط زر 📥 في لوحة الصوت (أو «استيراد صوت…» في الموجة الفارغة) لاختيار ملف من جهازك — يُنسخ إلى مجلد الفصل تلقائيًا. ويمكنك أيضًا إفلات الملف على الموجة.\n" +
@@ -443,6 +488,7 @@ const I18N = {
     syncSaving: f => "Syncing " + f + "…",
     syncManual: "Project saved ✓ (click to write _FINAL.md)",
     syncErr: "Failed writing _FINAL.md",
+    importedFinal: "Loaded your latest edits from _FINAL.md",
     syncTip: p => "Live-syncing to vault note: " + p + " (click to open in split tab)",
     resyncedToast: "Reloaded folder files while keeping your decisions & edits",
     auShow: "🎧 Audio",
@@ -453,6 +499,12 @@ const I18N = {
     auModeHide: "Text only — hide the whole audio area and give the space back to the editor (A)",
     auModeToastOn: "Editor + audio",
     auModeToastOff: "Text only — the whole area is the editor",
+    docModeLblOn: "Document",
+    docModeLblOff: "Unit editor",
+    docModeShow: "Document layout — edit the Final note directly, cards on the other side (D)",
+    docModeHide: "Unit layout — unit editor above the Final preview (D)",
+    docModeToastOn: "Document layout — edit in the Final pane",
+    docModeToastOff: "Unit layout — editor + Final preview",
     auPlay: "Play / pause",
     auPlayTip: "Play or pause the audio (Space)",
     auBack: "Back",
@@ -506,7 +558,9 @@ const I18N = {
       "2) Works for any language pair — Latin-to-Latin (English ↔ French, Spanish ↔ German) or cross-script (English ↔ Arabic, Japanese ↔ English).\n" +
       "3) Right-click the chapter folder → “Open Chapter in Comparative Editor”:\n" +
       "   • Auto-creates & saves <chapter>.lexreview and live-syncs <chapter>_FINAL.md.\n" +
-      "4) Shortcuts when Comparative Editor is focused: j / k prev/next · 1..9 load variant · 0 revert to BASE · Ctrl+Z undo · Ctrl+Enter Confirm & Next · Ctrl+Shift+Enter Not sure & Next.\n" +
+      "   • First open writes _FINAL.md from BASE. If you later edit _FINAL.md yourself, reopening Comparative Editor loads those edits instead of overwriting them with BASE.\n" +
+      "   • Two edit layouts (header button or D): unit editor above the Final preview, or edit the Final document directly with the cards still interactive.\n" +
+      "4) Shortcuts when Comparative Editor is focused: j / k prev/next · 1..9 load variant · 0 revert to BASE · Ctrl+Z undo · Ctrl+Enter Confirm & Next · Ctrl+Shift+Enter Not sure & Next · D document/unit layout.\n" +
       "5) Audio (listen while you revise):\n" +
       "   • Put the source audio (.mp3 / .wav / .m4a / .ogg / .flac …) in the SAME folder as base.md — next to it, wherever that folder lives in your vault. It is picked up automatically.\n" +
       "   • No audio there? Press the 📥 button in the dock (or “Import audio…” in the empty waveform) to pick a file from your computer — it is copied into that chapter folder for you. You can also drag a file straight onto the waveform.\n" +
@@ -1286,6 +1340,61 @@ function buildData(docs, T) {
   return { title: displayTitle, docTitle, srcTitle, hasSource: !!srcParas.length, models: activeModels, paras, warnings, docs };
 }
 
+
+/* Map an externally-edited _FINAL.md back onto unit slots without dropping text. */
+function canonFinalText(s) {
+  return parseParagraphs(s).join("\n\n");
+}
+function splitSentsProportionally(sents, nUnits) {
+  const out = [];
+  for (let i = 0; i < nUnits; i++) out.push([]);
+  if (nUnits <= 1) { if (nUnits === 1) out[0] = sents.slice(); return out; }
+  if (!sents.length) return out;
+  const lens = sents.map(s => Math.max(1, toks(s).length));
+  const total = lens.reduce((a, b) => a + b, 0);
+  const target = total / nUnits;
+  let u = 0, acc = 0;
+  sents.forEach((s, i) => {
+    if (u < nUnits - 1 && acc >= (u + 1) * target && out[u].length) u++;
+    out[u].push(s);
+    acc += lens[i];
+  });
+  return out;
+}
+function assignSentencesToUnits(unitTexts, sents) {
+  const n = unitTexts.length;
+  const assigned = [];
+  for (let i = 0; i < n; i++) assigned.push([]);
+  if (!n || !sents.length) return assigned;
+  if (n === 1) { assigned[0] = sents.slice(); return assigned; }
+  if (sents.length === n) {
+    sents.forEach((s, i) => assigned[i].push(s));
+    return assigned;
+  }
+  const ops = dpAlign(unitTexts, sents, simRatio, { del: 1.2, ins: 1.2, joinPen: 0.16, maxSpan: 5 });
+  let last = 0;
+  ops.forEach(op => {
+    if (op.a.length && op.b.length) {
+      if (op.a.length === 1) {
+        op.b.forEach(bi => assigned[op.a[0]].push(sents[bi]));
+        last = op.a[0];
+      } else if (op.b.length === 1) {
+        assigned[op.a[0]].push(sents[op.b[0]]);
+        last = op.a[op.a.length - 1];
+      } else {
+        const chunks = splitSentsProportionally(op.b.map(bi => sents[bi]), op.a.length);
+        op.a.forEach((ai, i) => { if (chunks[i] && chunks[i].length) assigned[ai].push(...chunks[i]); });
+        last = op.a[op.a.length - 1];
+      }
+    } else if (op.b.length) {
+      op.b.forEach(bi => assigned[last].push(sents[bi]));
+    } else if (op.a.length) {
+      last = op.a[op.a.length - 1];
+    }
+  });
+  return assigned;
+}
+
 /* ───────── Universal Folder Scanner: base.md + original.md + ALL other files = variants ───────── */
 function isIgnoredFile(filename, finalSuffix) {
   const lower = filename.toLowerCase();
@@ -1420,6 +1529,7 @@ class LexReviewView extends TextFileView {
     this.auSpeed = this.plugin.settings.audioSpeed || 1;
     this.auStep = this.plugin.settings.audioSkipSeconds || 5;
     this.auPaneSync = this.plugin.settings.audioPaneSync !== false;
+    this.docEdit = !!this.plugin.settings.docEditLayout; // edit in the Final pane instead of the unit textarea
     this.activePane = "editor";   // "audio" | "editor" — Tab / ` switches between them
     this.zoom = { start: 0, end: 1 };
     this.auSeeking = false;
@@ -1428,6 +1538,9 @@ class LexReviewView extends TextFileView {
     this._auRestored = false;
     this.audioMarks = {};
     this.audioList = [];
+    this._writingFinalMd = false;
+    this._hydratingFinal = false;
+    this._importFinalTimer = null;
   }
 
   getViewType() { return VIEW_TYPE; }
@@ -1451,9 +1564,20 @@ class LexReviewView extends TextFileView {
 
   async onOpen() {
     this.buildShell();
+    this.registerEvent(this.app.vault.on("modify", file => {
+      if (!file || this._writingFinalMd || this._hydratingFinal) return;
+      if (!this.DATA) return;
+      if (file.path !== this.getFinalNotePath()) return;
+      clearTimeout(this._importFinalTimer);
+      this._importFinalTimer = setTimeout(() => {
+        this._importFinalTimer = null;
+        this.hydrateFromFinalNote({ fromWatch: true });
+      }, 280);
+    }));
   }
 
   async onClose() {
+    if (this._importFinalTimer) { clearTimeout(this._importFinalTimer); this._importFinalTimer = null; }
     if (this._docPaneKey) { document.removeEventListener("keydown", this._docPaneKey, true); this._docPaneKey = null; }
     this.teardownAudio();
     this.flushTypingUI();
@@ -1537,13 +1661,14 @@ class LexReviewView extends TextFileView {
       else this.rootEl.style.removeProperty("--lr-vars-maxh");
       this.rootEl.classList.toggle("lr-audioClosed", !this.audioOpen);
       this.rootEl.classList.toggle("lr-audioBig", !!this.audioBig);
+      this.rootEl.classList.toggle("lr-docEdit", !!this.docEdit);
     }
     this.rebuildWorkspace();
     // Auto-detect any added/removed/updated variant or English files in the chapter folder
-    this.autoSyncFolderOnOpen();
+    // Then hydrate _FINAL.md (seed from BASE on first open; load existing note afterwards).
+    this.autoSyncFolderOnOpen().then(() => this.hydrateFromFinalNote());
     // Audio: pick the file in this chapter folder (restores the last used position too)
     this.syncAudioForFolder();
-    if (this.plugin.settings.autoSyncFinalMd) this.scheduleFinalMdSync(150);
   }
 
   clear() {
@@ -1595,6 +1720,7 @@ class LexReviewView extends TextFileView {
     if (!this.DATA) return;
     const targetPath = this.getFinalNotePath();
     const content = this.finalText();
+    this._writingFinalMd = true;
     try {
       const existing = this.app.vault.getAbstractFileByPath(targetPath);
       if (existing instanceof TFile) {
@@ -1609,6 +1735,8 @@ class LexReviewView extends TextFileView {
       console.error("Comparative Editor final MD write error:", err);
       this.syncStatus = "err";
       this.updateSyncPill();
+    } finally {
+      this._writingFinalMd = false;
     }
   }
 
@@ -1643,7 +1771,7 @@ class LexReviewView extends TextFileView {
           if (c && c !== BASE && !res.docs[c] && this.edits[uk] === undefined) delete this.choice[uk];
         });
         this.rebuildWorkspace();
-        this.triggerSave();
+        this.requestSave();
       }
     } catch (e) { console.warn("Comparative Editor folder sync skipped:", e); }
   }
@@ -1703,6 +1831,10 @@ class LexReviewView extends TextFileView {
               '<button data-ref="btnAudio" class="lr-audioBtn lr-modeBtn" aria-pressed="true">' +
                 '<span class="lr-modeIc" data-ref="modeIc">🎧</span>' +
                 '<span class="lr-modeLbl" data-ref="modeLbl">Text + audio</span>' +
+              '</button>' +
+              '<button data-ref="btnDocEdit" class="lr-docBtn lr-modeBtn" aria-pressed="false">' +
+                '<span class="lr-modeIc" data-ref="docModeIc">✎</span>' +
+                '<span class="lr-modeLbl" data-ref="docModeLbl">Unit editor</span>' +
               '</button>' +
               '<button data-ref="btnTheme" class="lr-themeBtn"></button>' +
               '<button data-ref="btnLang" class="lr-langBtn"></button>' +
@@ -1846,6 +1978,7 @@ class LexReviewView extends TextFileView {
     this.wireEvents();
     this.wireAudio();
     this.applyUILang();
+    this.setDocEdit(this.docEdit, false);
   }
 
   effText(k) {
@@ -2121,6 +2254,7 @@ class LexReviewView extends TextFileView {
     this.paintFinalMarks(k);
     this.updateFinalStat();
     this.scrollFinalTo(k);
+    if (this.docEdit && !opts.keepCaret) this.focusFinalUnit(k);
   }
 
   /* ───────── Editor + Undo + Live Final Document ───────── */
@@ -2178,10 +2312,20 @@ class LexReviewView extends TextFileView {
     this.updateStats();
     this.renderDiffPreview();
     this.refs.ed.scrollTop = 0;
-    const wrap = this.refs.edWrap || this.refs.ed;
-    wrap.classList.remove("flash");
-    void wrap.offsetWidth;
-    wrap.classList.add("flash");
+    if (!this.docEdit) {
+      const wrap = this.refs.edWrap || this.refs.ed;
+      wrap.classList.remove("flash");
+      void wrap.offsetWidth;
+      wrap.classList.add("flash");
+    } else {
+      const sp = this.finalMap[k];
+      if (sp) {
+        if (sp.textContent !== t) sp.textContent = t;
+        sp.classList.remove("flash");
+        void sp.offsetWidth;
+        sp.classList.add("flash");
+      }
+    }
     this.buildEdBar(k);
     this.updateFinalUnit(k);
     this.paintFinalMarks();
@@ -2294,10 +2438,15 @@ class LexReviewView extends TextFileView {
     h.i--; h.t = 0;
     this.programmatic = true;
     this.refs.ed.value = h.a[h.i];
+    const spU = this.finalMap[k];
+    if (spU && spU.textContent !== h.a[h.i]) spU.textContent = h.a[h.i];
     this.applyEdit(k, h.a[h.i], false);
     this.programmatic = false;
-    this.refs.ed.focus();
-    try { const p = this.refs.ed.value.length; this.refs.ed.setSelectionRange(p, p); this.edSel = { s: p, e: p }; } catch (e) {}
+    if (this.docEdit) this.focusFinalUnit(k);
+    else {
+      this.refs.ed.focus();
+      try { const p = this.refs.ed.value.length; this.refs.ed.setSelectionRange(p, p); this.edSel = { s: p, e: p }; } catch (e) {}
+    }
     this.syncEdPin();
     this.toast(this.T("undoStep")(h.i + 1, h.a.length));
   }
@@ -2309,10 +2458,15 @@ class LexReviewView extends TextFileView {
     h.i++;
     this.programmatic = true;
     this.refs.ed.value = h.a[h.i];
+    const spR = this.finalMap[k];
+    if (spR && spR.textContent !== h.a[h.i]) spR.textContent = h.a[h.i];
     this.applyEdit(k, h.a[h.i], false);
     this.programmatic = false;
-    this.refs.ed.focus();
-    try { const p = this.refs.ed.value.length; this.edSel = { s: p, e: p }; } catch (e) {}
+    if (this.docEdit) this.focusFinalUnit(k);
+    else {
+      this.refs.ed.focus();
+      try { const p = this.refs.ed.value.length; this.edSel = { s: p, e: p }; } catch (e) {}
+    }
     this.syncEdPin();
     this.toast(this.T("redoToast"));
   }
@@ -2344,6 +2498,103 @@ class LexReviewView extends TextFileView {
     if (i > 0) this.setFocus(this.ORDER[i - 1], { force: true });
   }
 
+
+  adoptImportedText(k, val) {
+    const u = this.U[k];
+    if (!u) return false;
+    if (this.effText(k) === val) return false;
+    if (this.confirmed[k]) { delete this.confirmed[k]; this.pending[k] = true; }
+    if (val === u.base) delete this.edits[k];
+    else if (this.choice[k] && this.choice[k] !== BASE && val === u.v[this.choice[k]]) delete this.edits[k];
+    else this.edits[k] = val;
+    return true;
+  }
+
+  importFinalDocument(raw) {
+    if (!this.DATA || !this.ORDER.length) return false;
+    let fileParas = parseParagraphs(raw);
+    if (!fileParas.length) return false;
+
+    if (this.DATA.docTitle && fileParas.length) {
+      const first = fileParas[0];
+      const looksTitle = headingLevel(first) > 0 || (toks(first).length <= 14 && !SENT_END_RE.test(first));
+      const likeTitle = simRatio(first, this.DATA.docTitle) >= 0.45;
+      if (looksTitle || likeTitle) fileParas = fileParas.slice(1);
+    }
+    if (!fileParas.length) return false;
+
+    const baseParaTexts = this.DATA.paras.map(p => p.units.map(u => u.base).join(" "));
+    const baseParaSents = this.DATA.paras.map(p => p.units.map(u => u.base));
+    const aligned = alignParasToBaseSents(baseParaTexts, baseParaSents, fileParas, false);
+
+    const savedEdits = Object.assign({}, this.edits);
+    const savedConfirmed = Object.assign({}, this.confirmed);
+    const savedPending = Object.assign({}, this.pending);
+
+    let changed = false;
+    this.DATA.paras.forEach((p, pi) => {
+      const sents = aligned.sentsByPara[pi] || [];
+      const unitTexts = p.units.map(u => u.base);
+      const assigned = assignSentencesToUnits(unitTexts, sents);
+      p.units.forEach((u, ui) => {
+        const k = "p" + p.p + "-u" + u.i;
+        const val = assigned[ui] && assigned[ui].length ? assigned[ui].join(" ") : "";
+        if (this.adoptImportedText(k, val)) changed = true;
+      });
+    });
+
+    if (!changed) return false;
+
+    const recCanon = canonFinalText(this.finalText());
+    const fileCanon = canonFinalText(raw);
+    const fileTok = ntok(fileCanon).length;
+    const recTok = ntok(recCanon).length;
+    if (fileTok > 0 && recTok < fileTok * 0.8) {
+      this.edits = savedEdits;
+      this.confirmed = savedConfirmed;
+      this.pending = savedPending;
+      return false;
+    }
+    return true;
+  }
+
+  async hydrateFromFinalNote(opts) {
+    opts = opts || {};
+    if (!this.DATA) return;
+    if (this._hydratingFinal) return;
+    if (opts.fromWatch && (this.typingSaveTimer || this._pendingUiKey || this.finalSyncTimer || this._writingFinalMd)) return;
+    const targetPath = this.getFinalNotePath();
+    const existing = this.app.vault.getAbstractFileByPath(targetPath);
+    if (!(existing instanceof TFile)) {
+      if (this.plugin.settings.autoSyncFinalMd && !opts.fromWatch) this.scheduleFinalMdSync(150);
+      return;
+    }
+    this._hydratingFinal = true;
+    try {
+      const cur = await this.app.vault.read(existing);
+      const expected = this.finalText();
+      if (canonFinalText(cur) === canonFinalText(expected)) {
+        this.syncStatus = "idle";
+        this.updateSyncPill();
+        return;
+      }
+      const changed = this.importFinalDocument(cur);
+      if (changed) {
+        this.renderFinal();
+        this.paintAll();
+        if (this.curLoaded && this.U[this.curLoaded]) this.loadEditor(this.curLoaded);
+        this.requestSave();
+        this.toast(this.T("importedFinal"));
+      }
+      this.syncStatus = "idle";
+      this.updateSyncPill();
+    } catch (err) {
+      console.warn("Comparative Editor final MD hydrate skipped:", err);
+    } finally {
+      this._hydratingFinal = false;
+    }
+  }
+
   /* ───────── Live Final Document Pane ───────── */
   renderFinal() {
     const frag = document.createDocumentFragment();
@@ -2367,6 +2618,11 @@ class LexReviewView extends TextFileView {
         sp.dataset.key = k;
         const txt = this.effText(k);
         sp.textContent = txt;
+        if (this.docEdit) {
+          sp.setAttribute("contenteditable", this._fuCe || (this._fuCe = fuEditableValue()));
+          sp.spellcheck = false;
+          sp.setAttribute("role", "textbox");
+        }
         const wc = words(txt).length;
         this.unitWords[k] = wc;
         totalW += wc;
@@ -2387,6 +2643,12 @@ class LexReviewView extends TextFileView {
     if (!sp) return;
     const txt = this.effText(k);
     if (sp.textContent !== txt) {
+      if (document.activeElement === sp) {
+        const live = words(txt).length;
+        this.totalFinalWords += live - (this.unitWords[k] || 0);
+        this.unitWords[k] = live;
+        return;
+      }
       sp.textContent = txt;
       const nw = words(txt).length;
       this.totalFinalWords += nw - (this.unitWords[k] || 0);
@@ -2527,6 +2789,7 @@ class LexReviewView extends TextFileView {
     this.refs.btnLang.textContent = this.T("langToggle");
     this.applyTheme();
     this.applyAudioLang();
+    this.renderDocMode();
     this.collectAudioMarks();
     if (this.refs.btnPrevU) { this.refs.btnPrevU.textContent = this.T("prevUBtn"); this.refs.btnPrevU.title = this.T("prevUTitle"); }
     if (this.refs.btnPendingNext) { this.refs.btnPendingNext.textContent = this.T("pendingNextBtn"); this.refs.btnPendingNext.title = this.T("pendingNextTitle"); }
@@ -2646,7 +2909,7 @@ class LexReviewView extends TextFileView {
     // Scoped root shortcuts (only when focus is inside this Comparative Editor tab, outside textarea/input)
     this.rootEl.addEventListener("keydown", e => {
       const tag = (e.target.tagName || "").toUpperCase();
-      const inField = (tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT");
+      const inField = isTypingTarget(e.target);
       /* the audio pane owns Space / arrows even while the caret sits in the text
          box; letters (l, -, =) stay typable there, so they need !inField */
       if (this.activePane === "audio" && this.handlePlayerKey(e, inField)) return;
@@ -2662,8 +2925,13 @@ class LexReviewView extends TextFileView {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === "j" || e.key === "J") { e.preventDefault(); this.goNext(); }
       else if (e.key === "k" || e.key === "K") { e.preventDefault(); this.goPrev(); }
-      else if (e.key === "e" || e.key === "E") { e.preventDefault(); ed.focus(); }
+      else if (e.key === "e" || e.key === "E") {
+        e.preventDefault();
+        if (this.docEdit) this.focusFinalUnit(this.curLoaded || this.curKey);
+        else ed.focus();
+      }
       else if (e.key === "a" || e.key === "A") { e.preventDefault(); this.toggleAudioMode(); }
+      else if (e.key === "d" || e.key === "D") { e.preventDefault(); this.toggleDocEdit(); }
       else if (e.key === "m" || e.key === "M") { e.preventDefault(); this.markCurrentUnit(); }
       else if (/^[1-9]$/.test(e.key)) {
         const m = this.activeModels()[+e.key - 1], u = this.U[this.curLoaded];
@@ -2821,13 +3089,88 @@ class LexReviewView extends TextFileView {
       }
     });
 
-    // Live Final Document click-to-jump
+    // Live Final Document: click-to-jump (and in-document editing when Document layout is on)
     r.finalBody.addEventListener("click", e => {
       const sp = e.target.closest(".lr-fu"); if (!sp) return;
       if ((window.getSelection() || "").toString().length) return;
       const k = sp.dataset.key;
-      if (k !== this.curLoaded) this.setFocus(k, { force: true });
+      if (k !== this.curLoaded) this.setFocus(k, { force: true, keepCaret: !!this.docEdit });
     });
+    r.finalBody.addEventListener("focusin", e => {
+      const sp = e.target.closest && e.target.closest(".lr-fu");
+      if (!sp || !this.docEdit) return;
+      if (this.activePane !== "editor") this.setActivePane("editor", false);
+      const k = sp.dataset.key;
+      if (k && k !== this.curLoaded) this.setFocus(k, { force: true, noScroll: true, keepCaret: true });
+    });
+    r.finalBody.addEventListener("pointerdown", () => {
+      if (this.docEdit && this.activePane !== "editor") this.setActivePane("editor", false);
+    });
+    r.finalBody.addEventListener("compositionstart", () => { this._fuComposing = true; });
+    r.finalBody.addEventListener("compositionend", e => {
+      this._fuComposing = false;
+      this.onFinalUnitInput(e.target && e.target.closest && e.target.closest(".lr-fu"));
+    });
+    r.finalBody.addEventListener("input", e => {
+      if (this._fuComposing) return;
+      this.onFinalUnitInput(e.target && e.target.closest && e.target.closest(".lr-fu"));
+    });
+    r.finalBody.addEventListener("beforeinput", e => {
+      if (!this.docEdit) return;
+      if (e.inputType === "insertParagraph" || e.inputType === "insertLineBreak") { e.preventDefault(); return; }
+      const sp = e.target && e.target.closest && e.target.closest(".lr-fu");
+      if (!sp) return;
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount) {
+        const r = sel.getRangeAt(0);
+        const anc = r.commonAncestorContainer;
+        if (!sp.contains(anc) && anc !== sp) e.preventDefault();
+      }
+    });
+    r.finalBody.addEventListener("paste", e => {
+      const sp = e.target && e.target.closest && e.target.closest(".lr-fu");
+      if (!sp || !this.docEdit) return;
+      e.preventDefault();
+      const raw = ((e.clipboardData || window.clipboardData).getData("text/plain") || "").replace(/\r\n?/g, " ").replace(/\n/g, " ");
+      try { document.execCommand("insertText", false, raw); } catch (err) {}
+    });
+    r.finalBody.addEventListener("keydown", e => {
+      const sp = e.target && e.target.closest && e.target.closest(".lr-fu");
+      if (!sp || !this.docEdit || !sp.isContentEditable) return;
+      if (this.activePane === "audio" && !e.ctrlKey && !e.metaKey && !e.altKey &&
+          (e.key.length === 1 || e.key === "Backspace" || e.key === "Enter" || e.key === "Delete")) {
+        this.setActivePane("editor", false);
+      }
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault(); e.stopPropagation(); if (e.shiftKey) this.pendingAndNext(); else this.confirmAndNext(); return;
+      }
+      const z = (e.key === "z" || e.key === "Z" || e.key === "я");
+      if ((e.ctrlKey || e.metaKey) && z) {
+        e.preventDefault(); e.stopPropagation();
+        if (e.shiftKey) this.redoText(); else this.undoText();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && (e.key === "y" || e.key === "Y")) {
+        e.preventDefault(); e.stopPropagation(); this.redoText(); return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && /^[biuBIU]$/.test(e.key)) { e.preventDefault(); return; }
+      if (e.key === "Tab" && !e.shiftKey) {
+        e.preventDefault(); e.stopPropagation(); this.toggleActivePane(); return;
+      }
+      if (e.key === "Enter") { e.preventDefault(); return; }
+      if (e.key === "Escape") { e.stopPropagation(); sp.blur(); this.rootEl.focus(); this.setActivePane("editor", false); return; }
+      const edge = caretAtEdges(sp);
+      if (e.key === "ArrowLeft" && !e.ctrlKey && !e.metaKey && !e.altKey && edge.start) {
+        e.preventDefault(); this.goPrev(); return;
+      }
+      if (e.key === "ArrowRight" && !e.ctrlKey && !e.metaKey && !e.altKey && edge.end) {
+        e.preventDefault(); this.goNext(); return;
+      }
+      if (e.key === "Backspace" && !e.ctrlKey && !e.metaKey && !e.altKey && edge.start) {
+        e.preventDefault(); this.goPrev(); return;
+      }
+    });
+    if (r.btnDocEdit) r.btnDocEdit.onclick = () => this.toggleDocEdit();
 
     // Checkboxes & toolbar buttons
     r.cbDiff.addEventListener("change", e => { this.diffOn = e.target.checked; this.paintAll(); this.renderDiffPreview(); });
@@ -3078,7 +3421,7 @@ class LexReviewView extends TextFileView {
         if (this.activePane !== "audio" || !this.audio) return;
         const t = e.target;
         if (t && t.closest && t.closest("input, select, .modal, .modal-container, .prompt, .lr-modal")) return;
-        const inText = !!(t && t.closest && t.closest("textarea"));
+        const inText = isTypingTarget(t);
         if (this.handlePlayerKey(e, inText)) e.stopPropagation();
       };
       document.addEventListener("keydown", this._docPaneKey, true);
@@ -3162,10 +3505,87 @@ class LexReviewView extends TextFileView {
     r.btnAudio.title = this.T(open ? "auModeHide" : "auModeShow");
   }
 
+
   /* the one switch: editor only ⇄ editor + audio */
   toggleAudioMode(withToast) {
     this.setAudioOpen(!this.audioOpen, true);
     if (withToast !== false) this.toast(this.T(this.audioOpen ? "auModeToastOn" : "auModeToastOff"));
+  }
+
+  /* ── Document layout: edit in the Final pane, cards stay interactive ── */
+  setDocEdit(on, persist) {
+    this.docEdit = !!on;
+    if (this.rootEl) this.rootEl.classList.toggle("lr-docEdit", this.docEdit);
+    this.applyDocEditSpans();
+    this.renderDocMode();
+    if (this.docEdit && this.curLoaded) this.scrollFinalTo(this.curLoaded);
+    if (persist) {
+      this.plugin.settings.docEditLayout = this.docEdit;
+      this.plugin.saveSettings();
+    }
+  }
+  toggleDocEdit(withToast) {
+    this.setDocEdit(!this.docEdit, true);
+    if (withToast !== false) this.toast(this.T(this.docEdit ? "docModeToastOn" : "docModeToastOff"));
+    if (this.docEdit) this.focusFinalUnit(this.curLoaded || this.curKey);
+  }
+  renderDocMode() {
+    const r = this.refs;
+    if (!r || !r.btnDocEdit) return;
+    const on = !!this.docEdit;
+    r.btnDocEdit.classList.toggle("on", on);
+    r.btnDocEdit.setAttribute("aria-pressed", on ? "true" : "false");
+    if (r.docModeIc) r.docModeIc.textContent = on ? "📝" : "✎";
+    if (r.docModeLbl) r.docModeLbl.textContent = this.T(on ? "docModeLblOn" : "docModeLblOff");
+    r.btnDocEdit.title = this.T(on ? "docModeHide" : "docModeShow");
+  }
+  applyDocEditSpans() {
+    const mode = this.docEdit ? (this._fuCe || (this._fuCe = fuEditableValue())) : "false";
+    Object.keys(this.finalMap || {}).forEach(k => {
+      const sp = this.finalMap[k];
+      if (!sp) return;
+      sp.setAttribute("contenteditable", mode);
+      sp.spellcheck = false;
+      if (this.docEdit) sp.setAttribute("role", "textbox");
+      else sp.removeAttribute("role");
+    });
+  }
+  focusFinalUnit(k) {
+    if (!this.docEdit || !k) return;
+    const sp = this.finalMap && this.finalMap[k];
+    if (!sp || !sp.isContentEditable) return;
+    try { sp.focus({ preventScroll: true }); } catch (e) { try { sp.focus(); } catch (e2) {} }
+    const sel = window.getSelection();
+    if (!sel) return;
+    try {
+      const range = document.createRange();
+      range.selectNodeContents(sp);
+      range.collapse(false);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    } catch (e) {}
+  }
+  onFinalUnitInput(sp) {
+    if (!sp || !this.docEdit) return;
+    const k = sp.dataset.key;
+    if (!k || !this.U[k]) return;
+    let val = (sp.textContent || "").replace(/\u00a0/g, " ");
+    if (sp.childElementCount) {
+      sp.textContent = val;
+      try {
+        const sel = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(sp);
+        range.collapse(false);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      } catch (e) {}
+    }
+    this.programmatic = true;
+    if (this.refs.ed && k === this.curLoaded) this.refs.ed.value = val;
+    this.programmatic = false;
+    this.histPush(k, val, true);
+    this.applyEdit(k, val, true);
   }
 
   setAudioBig(big, persist) {
@@ -3662,7 +4082,10 @@ class LexReviewView extends TextFileView {
     if (goingAudio && !this.audioOpen) this.setAudioOpen(true, true);
     this.activePane = goingAudio ? "audio" : "editor";
     if (!goingAudio && withSync) {
-      try { if (r && r.ed && document.activeElement !== r.ed) r.ed.focus({ preventScroll: true }); } catch (e) {}
+      try {
+        if (this.docEdit) this.focusFinalUnit(this.curLoaded || this.curKey);
+        else if (r && r.ed && document.activeElement !== r.ed) r.ed.focus({ preventScroll: true });
+      } catch (e) {}
     }
     this.updatePaneUI();
     this.renderTransport();
@@ -3777,7 +4200,8 @@ class LexReviewView extends TextFileView {
     ed.dispatchEvent(new Event("input", { bubbles: true }));
     this.programmatic = false;
     try { window.getSelection().removeAllRanges(); } catch (e) {}
-    ed.focus();
+    if (this.docEdit) this.focusFinalUnit(rep.unitKey);
+    else ed.focus();
     const pos = (before + ins).length;
     try { ed.setSelectionRange(pos, pos); this.edSel = { s: pos, e: pos }; } catch (e) {}
     this.syncEdPin();
@@ -3801,7 +4225,8 @@ class LexReviewView extends TextFileView {
     ed.value = before + ins + after;
     ed.dispatchEvent(new Event("input", { bubbles: true }));
     this.programmatic = false;
-    ed.focus();
+    if (this.docEdit) this.focusFinalUnit(this.curLoaded);
+    else ed.focus();
     const pos = (before + ins).length;
     try { ed.setSelectionRange(pos, pos); this.edSel = { s: pos, e: pos }; } catch (e) {}
     this.syncEdPin();
@@ -3817,7 +4242,8 @@ class LexReviewView extends TextFileView {
     ed.value = nextVal;
     ed.dispatchEvent(new Event("input", { bubbles: true }));
     this.programmatic = false;
-    ed.focus();
+    if (this.docEdit) this.focusFinalUnit(this.curLoaded);
+    else ed.focus();
     const pos = nextVal.length;
     try { ed.setSelectionRange(pos, pos); this.edSel = { s: pos, e: pos }; } catch (e) {}
     this.syncEdPin();
@@ -3946,7 +4372,7 @@ class LexReviewSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("Live-sync <chapter>_FINAL.md")
-      .setDesc("Automatically create and update the merged Markdown note in the same chapter folder as you edit.")
+      .setDesc("Automatically create the merged Markdown note from BASE the first time you open a chapter, then update it as you edit. Reopening never overwrites an existing _FINAL.md with BASE — your manual edits to that note are loaded back into the editor.")
       .addToggle(t => t
         .setValue(this.plugin.settings.autoSyncFinalMd)
         .onChange(async v => {
@@ -4020,6 +4446,19 @@ class LexReviewSettingTab extends PluginSettingTab {
         }));
 
     new Setting(containerEl)
+      .setName("Start in Document layout")
+      .setDesc("On: the left pane is the editable Final document (cards stay on the other side). Off: classic layout with the unit editor above a read-only Final preview. Switch anytime with the header button (Document / Unit editor) or the D key. Works in both Text only and Text + audio.")
+      .addToggle(t => t
+        .setValue(!!this.plugin.settings.docEditLayout)
+        .onChange(async v => {
+          this.plugin.settings.docEditLayout = v;
+          await this.plugin.saveSettings();
+          this.app.workspace.getLeavesOfType(VIEW_TYPE).forEach(leaf => {
+            if (leaf.view && typeof leaf.view.setDocEdit === "function") leaf.view.setDocEdit(v, false);
+          });
+        }));
+
+    new Setting(containerEl)
       .setName("Play/pause on switch (audio ⇄ editor)")
       .setDesc("Tab (or `) switches the active pane: going to the audio plays it if it was paused, going back to the editor pauses it. Turn this off and pane switches never touch playback — also switchable in the dock.")
       .addToggle(t => t
@@ -4047,7 +4486,7 @@ class LexReviewSettingTab extends PluginSettingTab {
     help.innerHTML =
       "<b>Audio keys (view focused)</b><br>" +
       "<code>Space</code> play / pause · <code>←</code> <code>→</code> skip by the step (<code>Shift</code> = 5×) · <code>Home</code> / <code>End</code> start / end<br>" +
-      "<code>Tab</code> / <code>`</code> switch pane (audio ⇄ editor, with play/pause on switch) · <code>L</code> loop · <code>A</code> collapse the dock<br>" +
+      "<code>Tab</code> / <code>`</code> switch pane (audio ⇄ editor, with play/pause on switch) · <code>L</code> loop · <code>A</code> collapse the dock · <code>D</code> document/unit layout<br>" +
       "<code>−</code> / <code>=</code> zoom the waveform · <code>M</code> timestamp the current unit<br>" +
       "Mouse: click or drag anywhere on the waveform to scrub (also while playing) · wheel over it to zoom.<br><br>" +
       "<b>Chapter folder</b><br>" +
