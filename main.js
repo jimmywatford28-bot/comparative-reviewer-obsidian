@@ -209,6 +209,7 @@ const I18N = {
     copyBtn: "نسخ",
     cardZoomIn: "تكبير النص",
     cardZoomOut: "تصغير النص",
+    docClickAdvanceTip: "تخطيط المستند: نقرة يسار على الجملة التالية = تأكيد والتالي · زر الفأرة الأوسط = غير متأكد والتالي",
     expandBtn: "تكبير",
     closeBtn: "إغلاق",
     wordDiffs: "فروق الكلمات",
@@ -418,6 +419,7 @@ const I18N = {
     copyBtn: "Copy",
     cardZoomIn: "Larger text",
     cardZoomOut: "Smaller text",
+    docClickAdvanceTip: "Document layout: left-click the next sentence = Confirm & Next · middle-click = Not sure & Next",
     expandBtn: "Expand",
     closeBtn: "Close",
     wordDiffs: "Word diffs",
@@ -2002,6 +2004,40 @@ class LexReviewView extends TextFileView {
   firstPendingKey() { return this.ORDER.find(k => this.isPending(k)) || null; }
   jumpToPending() { const k=this.firstPendingKey(); if (!k) { this.toast(this.T("noPendingToast") || "No pending units"); return; } this.setFocus(k,{force:true}); this.toast(this.T("firstPendingToast")); }
   advanceAfter(k) { const i=this.ORDER.indexOf(k); if (i>=0 && i<this.ORDER.length-1) { this.setFocus(this.ORDER[i+1],{force:true}); return true; } return false; }
+  handleDocAdvancePointer(e) {
+    if (!this.docEdit) return;
+    const sp = e.target && e.target.closest && e.target.closest(".lr-fu");
+    if (!sp) return;
+    if (e.button === 1) { e.preventDefault(); e.stopPropagation(); }
+    const k = sp.dataset.key;
+    const cur = this.curLoaded || this.curKey;
+    if (!k || !cur) return;
+    const iCur = this.ORDER.indexOf(cur), iTgt = this.ORDER.indexOf(k);
+    if (iTgt < 0 || iCur < 0) return;
+    /* middle-click on the current sentence: Not sure & Next */
+    if (e.button === 1 && k === cur) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.pendingAndNext();
+      return;
+    }
+    /* only advancing (a later sentence) confirms / pends the one you were on */
+    if (iTgt <= iCur) return;
+    if (e.button === 0) {
+      this.flushTypingUI();
+      this.setStatus(cur, "confirmed");
+      this.triggerSave();
+      return;
+    }
+    if (e.button === 1) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.flushTypingUI();
+      this.setStatus(cur, "pending");
+      this.triggerSave();
+      this.setFocus(k, { force: true, keepCaret: true });
+    }
+  }
   confirmAndNext() { const k=this.curLoaded||this.curKey; if(!k) return; this.flushTypingUI(); this.setStatus(k,"confirmed"); this.triggerSave(); if (this.advanceAfter(k)) return; const p=this.firstPendingKey(); if (p && p!==k) { this.toast(this.T("pendingRemainToast")(this.statusCounts().pend)); this.setFocus(p,{force:true}); } else this.toast(this.T("allConfirmedToast")); }
   pendingAndNext() { const k=this.curLoaded||this.curKey; if(!k) return; this.flushTypingUI(); this.setStatus(k,"pending"); this.triggerSave(); this.toast(this.T("markedPendingToast")); if (this.advanceAfter(k)) return; const p=this.firstPendingKey(); if (p && p!==k) this.setFocus(p,{force:true}); }
   isUnitOpen(k) {
@@ -2459,7 +2495,7 @@ class LexReviewView extends TextFileView {
 
   applyEdit(k, val, manualTyping) {
     const u = this.U[k];
-    if (this.confirmed[k] && val !== this.effText(k)) { delete this.confirmed[k]; this.pending[k] = true; }
+    /* Confirmed stays confirmed until Not sure — clicking or typing must not drop progress. */
     if (val === u.base) delete this.edits[k];
     else if (this.choice[k] && this.choice[k] !== BASE && val === u.v[this.choice[k]]) delete this.edits[k];
     else this.edits[k] = val;
@@ -2558,7 +2594,6 @@ class LexReviewView extends TextFileView {
     const u = this.U[k];
     if (!u) return false;
     if (this.effText(k) === val) return false;
-    if (this.confirmed[k]) { delete this.confirmed[k]; this.pending[k] = true; }
     if (val === u.base) delete this.edits[k];
     else if (this.choice[k] && this.choice[k] !== BASE && val === u.v[this.choice[k]]) delete this.edits[k];
     else this.edits[k] = val;
@@ -3147,7 +3182,7 @@ class LexReviewView extends TextFileView {
       if (unitEl) {
         if ((window.getSelection() || "").toString().length) return;
         const k = unitEl.dataset.key;
-        if (!this.choice[k] && this.edits[k] === undefined) {
+        if (!this.confirmed[k] && !this.choice[k] && this.edits[k] === undefined) {
           this.choice[k] = BASE;
           this.requestSave();
         }
@@ -3169,9 +3204,11 @@ class LexReviewView extends TextFileView {
       const k = sp.dataset.key;
       if (k && k !== this.curLoaded) this.setFocus(k, { force: true, noScroll: true, keepCaret: true });
     });
-    r.finalBody.addEventListener("pointerdown", () => {
+    r.finalBody.addEventListener("pointerdown", e => {
       if (this.docEdit && this.activePane !== "editor") this.setActivePane("editor", false);
+      this.handleDocAdvancePointer(e);
     });
+
     r.finalBody.addEventListener("compositionstart", () => { this._fuComposing = true; });
     r.finalBody.addEventListener("compositionend", e => {
       this._fuComposing = false;
@@ -3604,6 +3641,7 @@ class LexReviewView extends TextFileView {
     if (r.docModeIc) r.docModeIc.textContent = on ? "📝" : "✎";
     if (r.docModeLbl) r.docModeLbl.textContent = this.T(on ? "docModeLblOn" : "docModeLblOff");
     r.btnDocEdit.title = this.T(on ? "docModeHide" : "docModeShow");
+    if (r.finalBody) r.finalBody.title = on ? this.T("docClickAdvanceTip") : "";
   }
   applyDocEditSpans() {
     const mode = this.docEdit ? (this._fuCe || (this._fuCe = fuEditableValue())) : "false";

@@ -127,6 +127,8 @@ plugin settings and applies to every chapter afterwards.
 What stays the same in Document layout:
 
 * Click a sentence in the Final pane → that unit’s cards come up, same as before.
+* **Left-click a later sentence** = **Confirm & Next** (confirms the one you were on).
+  **Middle-click** = **Not sure & Next**. Clicking the current sentence just edits it.
 * The current unit is still highlighted; confirmed / pending / edited marks still show.
 * Load a variant (`1`–`9` / `0`), **Confirm & Next**, **Not sure**, undo, and live-sync
   all still work. A slim toolbar above the document keeps those actions.
@@ -215,7 +217,8 @@ The bar at the top is the review progress, and it is fed only by **✓ Confirm &
 | press **✓ Confirm & Next** | **fills** by 1 unit | ✓ confirmed |
 | press **Not sure · Next** (`Ctrl+Shift+Enter`) | unchanged | ◐ pending |
 | type / rewrite in the editor | **unchanged** | *edited* (shown in the status line only) |
-| edit a unit you had already confirmed | **drops** — it becomes ◐ pending again | ◐ pending |
+| click a unit that is already confirmed | **unchanged** — confirmed stays until **Not sure** | ✓ confirmed |
+| press **Not sure · Next** on a confirmed unit | **drops** by 1 | ◐ pending |
 | click the bar | unchanged — it only jumps the document to that position | — |
 
 So a chapter where you rewrote every sentence but confirmed nothing reads **0%**, which is
