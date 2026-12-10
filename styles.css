@@ -809,6 +809,45 @@
 .lexreview-root .lr-fu:not(.cur) { cursor: pointer; }
 .lexreview-root .lr-fu:not(.cur):hover { background: #f5f1e6; }
 
+/* ── Document layout: hide the unit textarea, edit in the Final pane ── */
+.lexreview-root.lr-docEdit .lr-edWrap,
+.lexreview-root.lr-docEdit .lr-diffpreview,
+.lexreview-root.lr-docEdit .lr-efoot,
+.lexreview-root.lr-docEdit .lr-hsplit {
+  display: none !important;
+}
+.lexreview-root.lr-docEdit .lr-editorBox {
+  flex: 0 0 auto;
+  min-height: 0;
+  border-bottom: 1px solid var(--lr-line);
+}
+.lexreview-root.lr-docEdit .lr-ehead .lab { display: none; }
+.lexreview-root.lr-docEdit .lr-finalBox {
+  flex: 1 1 auto;
+  min-height: 0;
+  border-top: none;
+}
+.lexreview-root.lr-docEdit .lr-fbody {
+  font-size: 17.5px;
+  line-height: 2.02;
+  padding: 16px 20px 72px;
+}
+.lexreview-root.lr-docEdit .lr-fu {
+  cursor: text;
+  outline: none;
+  white-space: pre-wrap;
+}
+.lexreview-root.lr-docEdit .lr-fu:focus {
+  background: #fff5cc;
+  box-shadow: 0 0 0 3px #fde68a;
+}
+.lexreview-root.lr-docEdit .lr-fu.flash { animation: lrFlash 0.45s ease-out; }
+.lexreview-root button.lr-docBtn.on {
+  opacity: 1;
+  border-color: #7c3aed;
+  box-shadow: 0 0 0 1px color-mix(in srgb, #7c3aed 40%, transparent);
+}
+
 /* ───── overlay modal / floating selection bar / toast inside root ───── */
 .lexreview-root .lr-ov {
   position: absolute;
@@ -1128,6 +1167,16 @@
 }
 .lexreview-root[data-theme="dark"] .lr-fu.ed { border-bottom-color: #f59e0b; }
 .lexreview-root[data-theme="dark"] .lr-fu:not(.cur):hover { background: #232936; }
+.lexreview-root[data-theme="dark"].lr-docEdit .lr-fu:focus {
+  background: #3b2f13;
+  box-shadow: 0 0 0 3px #574316;
+  color: #fef3c7;
+}
+.lexreview-root[data-theme="dark"].lr-docEdit .lr-fu.flash { animation: lrFlashDark 0.45s ease-out; }
+.lexreview-root[data-theme="dark"] button.lr-docBtn.on {
+  border-color: #a78bfa;
+  box-shadow: 0 0 0 1px color-mix(in srgb, #a78bfa 40%, transparent);
+}
 .lexreview-root[data-theme="dark"] .lr-mtabs button.on {
   background: #3b82f6;
   color: #ffffff;
