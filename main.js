@@ -105,7 +105,8 @@ const DEFAULT_SETTINGS = {
   audioLoop: false,
   audioPaneSync: true,      // play when switching to audio, pause when switching to the editor
   audioMarks: true,         // allow per-unit timestamp bookmarks
-  docEditLayout: false      // false = unit editor + Final preview; true = edit in the Final pane
+  docEditLayout: false,     // false = unit editor + Final preview; true = edit in the Final pane
+  cardZoom: {}              // per-card text scale, e.g. { ORIGINAL: 1.3, LUNA: 1 }
 };
 
 /* ───────── Audio helpers (waveform dock) ───────── */
@@ -206,6 +207,8 @@ const I18N = {
     foldCardTip: "طيّ البطاقة",
     resizeWidth: "اسحب لتغيير العرض",
     copyBtn: "نسخ",
+    cardZoomIn: "تكبير النص",
+    cardZoomOut: "تصغير النص",
     expandBtn: "تكبير",
     closeBtn: "إغلاق",
     wordDiffs: "فروق الكلمات",
@@ -413,6 +416,8 @@ const I18N = {
     foldCardTip: "Fold card",
     resizeWidth: "Drag to resize pane width",
     copyBtn: "Copy",
+    cardZoomIn: "Larger text",
+    cardZoomOut: "Smaller text",
     expandBtn: "Expand",
     closeBtn: "Close",
     wordDiffs: "Word diffs",
@@ -1530,6 +1535,7 @@ class LexReviewView extends TextFileView {
     this.auStep = this.plugin.settings.audioSkipSeconds || 5;
     this.auPaneSync = this.plugin.settings.audioPaneSync !== false;
     this.docEdit = !!this.plugin.settings.docEditLayout; // edit in the Final pane instead of the unit textarea
+    this.cardZoom = Object.assign({}, this.plugin.settings.cardZoom || {});
     this.activePane = "editor";   // "audio" | "editor" — Tab / ` switches between them
     this.zoom = { start: 0, end: 1 };
     this.auSeeking = false;
@@ -2040,6 +2046,52 @@ class LexReviewView extends TextFileView {
     this.app.workspace.requestSaveLayout();
   }
 
+  cardZoomKey(card) {
+    if (!card) return "";
+    if (card.dataset && card.dataset.src) return "ORIGINAL";
+    return (card.dataset && card.dataset.m) || "";
+  }
+  getCardZoom(key) {
+    const z = Number(this.cardZoom && this.cardZoom[key]);
+    return (z > 0) ? z : 1;
+  }
+  cardZoomBtnsHTML() {
+    return '<span class="lr-zoom">' +
+      '<button type="button" class="lr-zoomBtn" data-zoom="-1" title="' + esc(this.T("cardZoomOut")) + '">−</button>' +
+      '<button type="button" class="lr-zoomBtn" data-zoom="1" title="' + esc(this.T("cardZoomIn")) + '">+</button>' +
+      '</span>';
+  }
+  nudgeCardZoom(key, dir) {
+    if (!key) return;
+    const next = Math.round((this.getCardZoom(key) + dir * 0.15) * 100) / 100;
+    const z = Math.max(0.8, Math.min(2.4, next));
+    if (!this.cardZoom) this.cardZoom = {};
+    if (Math.abs(z - 1) < 0.001) delete this.cardZoom[key];
+    else this.cardZoom[key] = z;
+    this.applyCardZoom(key);
+    this.plugin.settings.cardZoom = Object.assign({}, this.cardZoom);
+    this.plugin.saveSettings();
+  }
+  applyCardZoom(key) {
+    if (!key || !this.rootEl) return;
+    const z = this.getCardZoom(key);
+    const nodes = key === "ORIGINAL"
+      ? this.rootEl.querySelectorAll(".lr-var.lr-srcRef")
+      : this.rootEl.querySelectorAll('.lr-var[data-m="' + key.replace(/"/g, "") + '"]');
+    nodes.forEach(card => {
+      card.style.setProperty("--lr-card-zoom", String(z));
+      const minus = card.querySelector('.lr-zoomBtn[data-zoom="-1"]');
+      const plus = card.querySelector('.lr-zoomBtn[data-zoom="1"]');
+      if (minus) minus.disabled = z <= 0.8 + 1e-6;
+      if (plus) plus.disabled = z >= 2.4 - 1e-6;
+    });
+  }
+  applyAllCardZooms() {
+    const keys = new Set(["ORIGINAL"].concat(this.activeModels()));
+    Object.keys(this.cardZoom || {}).forEach(k => keys.add(k));
+    keys.forEach(k => this.applyCardZoom(k));
+  }
+
   buildReviewDOM() {
     const docEl = this.refs.doc;
     docEl.innerHTML = "";
@@ -2093,6 +2145,7 @@ class LexReviewView extends TextFileView {
             '<div class="lr-vh"><span class="lr-mn srcLab">' + this.T("sourceCardName") + '</span>' +
               '<span class="lr-pill srcPill">' + this.T("sourceCardPill") + '</span>' +
               '<span class="lr-act"></span>' +
+              this.cardZoomBtnsHTML() +
               '<button class="lr-cpy" title="' + this.T("copyFullTitle") + '">' + this.T("copyBtn") + '</button>' +
             '</div>' +
             '<p class="lr-vt" dir="auto">' + esc(u.src) + '</p>';
@@ -2125,6 +2178,7 @@ class LexReviewView extends TextFileView {
               '<span class="lr-pill simPill' + (c.sim >= 0.75 ? " near" : "") + '" data-pct="' + pct + '">' + this.T("simPill")(pct) + '</span>' +
               (c.agree >= 0.55 ? '<span class="lr-pill agree agreePill" data-pct="' + apct + '">' + this.T("agreePill")(apct) + '</span>' : '') +
               '<span class="lr-act"></span>' +
+              this.cardZoomBtnsHTML() +
               '<button class="lr-cpy" title="' + this.T("copyFullTitle") + '">' + this.T("copyBtn") + '</button>' +
             '</div>' +
             '<p class="lr-vt" dir="auto"><span class="same">' + esc(c.text) + '</span></p>';
@@ -2146,6 +2200,7 @@ class LexReviewView extends TextFileView {
       });
       docEl.appendChild(sec);
     });
+    this.applyAllCardZooms();
   }
 
   paintUnit(k) {
@@ -2818,6 +2873,8 @@ class LexReviewView extends TextFileView {
       this.rootEl.querySelectorAll(".simPill").forEach(p => p.textContent = this.T("simPill")(p.dataset.pct));
       this.rootEl.querySelectorAll(".agreePill").forEach(p => p.textContent = this.T("agreePill")(p.dataset.pct));
       this.rootEl.querySelectorAll(".lr-var .lr-cpy").forEach(b => { b.textContent = this.T("copyBtn"); b.title = this.T("copyFullTitle"); });
+      this.rootEl.querySelectorAll('.lr-zoomBtn[data-zoom="1"]').forEach(b => { b.title = this.T("cardZoomIn"); });
+      this.rootEl.querySelectorAll('.lr-zoomBtn[data-zoom="-1"]').forEach(b => { b.title = this.T("cardZoomOut"); });
       this.rootEl.querySelectorAll(".absMsg").forEach(x => x.textContent = this.T("absentNote"));
       this.rootEl.querySelectorAll(".srcLab").forEach(x => x.textContent = this.T("sourceCardName"));
       this.rootEl.querySelectorAll(".srcPill").forEach(x => x.textContent = this.T("sourceCardPill"));
@@ -3058,6 +3115,15 @@ class LexReviewView extends TextFileView {
         });
         this.triggerSave(); this.paintAll(); this.loadEditor(this.curLoaded || this.ORDER[0]);
         this.toast(this.T("adoptedPara")(m));
+        return;
+      }
+      const zb = e.target.closest(".lr-zoomBtn");
+      if (zb) {
+        e.preventDefault();
+        e.stopPropagation();
+        const card = zb.closest(".lr-var");
+        const dir = Number(zb.dataset.zoom) || 0;
+        this.nudgeCardZoom(this.cardZoomKey(card), dir);
         return;
       }
       const cp = e.target.closest(".lr-cpy");
